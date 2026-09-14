@@ -1,0 +1,138 @@
+# pool — a coding & research agent harness (RLM + Continual Harness)
+
+`pool` is a long-running coding and research agent built in Rust on
+[`rig`](https://github.com/0xPlaygrounds/rig) (v0.42). It is organised around
+two core abstractions:
+
+1. **The Recursive Language Model (RLM)** — *context as variables* and *tools as
+   recursive subagents*. The supervisor doesn't dump its whole transcript into the
+   rolling window; it moves facts, decisions and partial results into named
+   variables (`ctx_*`) and delegates focused work to fresh model instances
+   (`spawn_sub_agent`) that run in their own context window and return only a
+   folded summary. Prompt-as-a-variable, programmatic tool/sub-agent calling,
+   inside a persistent REPL.
+
+2. **The Continual Harness** — supplemental prompts, memories, skills and
+   reusable subagent specifications are stored as **durable, session-local** state
+   (under `.pool/`) that the agent refines through small, evidence-backed updates
+   (recorded in an append-only reflection log).
+
+> Inspiration: [RLM (Prime Intellect)](https://www.primeintellect.ai/blog/rlm),
+> [Continual Harness (arXiv:2605.09998)](https://arxiv.org/abs/2605.09998),
+> [Organizing Context in a Multi-Agent Harness](https://share.google/NOcORdyFCfZugGool),
+> and the excellent [`ratcode`](https://github.com/orhun/ratcode) reference
+> implementation.
+
+## Requirements
+
+- Rust nightly (`rustc 1.100.0-nightly` / `cargo 1.100.0-nightly`), edition 2024.
+- An OpenAI-compatible endpoint: set `OPENAI_API_KEY` and (optionally)
+  `OPENAI_BASE_URL` to point at a local/OSS server. `OPENAI_MODEL` overrides the
+  default (`gpt-4o`).
+
+## Build & test
+
+```bash
+cargo build          # dev binary at ./target/debug/pool
+cargo test           # unit tests for ContextStore + ContinualHarness
+cargo clippy --all   # (optional)
+```
+
+## Run
+
+```bash
+# Interactive TUI (stdin is a tty)
+./target/debug/pool
+
+# Force the text REPL even on a tty
+./target/debug/pool --no-tty
+
+# Single prompt, non-interactive (good for pipes / scripts)
+./target/debug/pool "read Cargo.toml and summarize its dependencies"
+
+# Per-project session state
+POOL_WORKSPACE=/my/project ./target/debug/pool
+```
+
+## CLI
+
+```
+pool [OPTIONS] [PROMPT]
+  --model <MODEL>        Model override (e.g. gpt-4o, google/gemini-2.0-flash)
+  --provider openai      Only openai-compatible is supported
+  --workspace <DIR>      Session workspace (default: $POOL_WORKSPACE or ~/.pool)
+  --max-turns <N>        Main-agent tool-loop turns per prompt (default 50)
+  --max-tokens <N>       Generation tokens per completion (default 8192)
+  --tty / --no-tty       Force TUI / force REPL
+  --check                Print harness + tool summary and exit (no key needed)
+  --list-tools           List known tool names and exit
+  -V, --version          Print version
+```
+
+## Workspace / durable state
+
+Defaults to `~/.pool` (or `$POOL_WORKSPACE`). It holds:
+
+```
+.pool/
+├── state.json          # ContinualHarness state (prompts, memories, skills,
+│                       # subagent specs, reflections)
+└── ctx.json            # RLM context variables (ContextStore)
+```
+
+State is loaded at startup and saved after each turn (and on exit). Corrupt or
+missing state degrades gracefully to a fresh harness.
+
+## Architecture
+
+```
+src/
+  lib.rs        crate root: SubAgentMode, PoolState, run()
+  cli.rs        clap Config + async run() dispatch (TUI vs REPL vs single-shot)
+  provider.rs   ModelFactory: openai-compatible client from env
+  agent.rs      new_agent() builder + build_main_agent() (preamble wires RLM+CH)
+  tools.rs      24 tools across 4 families + to_dynamic adapter + catalog()
+  subagent.rs   build_subagent() + spawn() (isolated/fork modes, depth guard)
+  context.rs    ContextStore: RLM variables (get/set/append/list/search/fold)
+  harness.rs    ContinualHarness: durable prompts/memories/skills/subagents
+  tui.rs        ratatui streaming UI (ratcode-derived)
+  repl.rs       line-based REPL + single-shot prompt mode
+  main.rs       thin async entry point
+```
+
+### Tool families
+
+| Family | Tools |
+|---|---|
+| Coding/research | `read_file`, `write_file`, `str_replace`, `ls`, `grep`, `run_shell`, `web_fetch` |
+| RLM context vars | `ctx_set`, `ctx_get`, `ctx_append`, `ctx_list`, `ctx_delete` |
+| Recursive subagents | `spawn_sub_agent` (`mode: isolated \| fork`, `task_vars`, `model`, `max_turns`) |
+| Continual Harness | `harness_store_memory`, `harness_recall_memory`, `harness_list_memories`, `harness_define_skill`, `harness_list_skills`, `harness_update_prompt`, `harness_list_prompts`, `harness_define_subagent`, `harness_list_subagents`, `harness_reflect`, `harness_save` |
+
+### RLM in practice
+
+- **Context as variables.** Before a long task, record its goal as `ctx_set`;
+  append running notes with `ctx_append`; recall with `ctx_get`/`ctx_list`/`ctx_search`.
+- **Subagents as function calls.** `spawn_sub_agent` runs a fresh model in its own
+  window. Use `isolated` for parallelizable, self-contained questions and `fork`
+  to continue work that already has evidence — piping named `task_vars` as the
+  subagent's prior turns. Subagents are depth-limited (`MAX_SUBAGENT_DEPTH = 8`)
+  and may optionally restrict their tool set via the spec's `tools` whitelist.
+- **Folding.** A subagent returns only its final summary; the supervisor is
+  expected to fold that summary back into a `ctx_*` variable to keep the window
+  short.
+
+### Continual Harness in practice
+
+- `harness_store_memory` / `harness_recall_memory` persist facts across turns
+  and runs.
+- `harness_update_prompt` (with `evidence`) evolves the agent's supplemental
+  system guidance; `harness_define_skill` records reusable capabilities.
+- `harness_define_subagent` registers a `SubAgentSpec` (JSON) which then becomes
+  callable by name via `spawn_sub_agent`.
+- Every mutating operation is appended to a `reflections` log (target, name,
+  evidence, before, after) so the harness's evolution is auditable.
+
+## License
+
+Apache-2.0

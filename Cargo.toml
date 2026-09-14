@@ -1,0 +1,32 @@
+[package]
+name = "pool"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "poolside-rlm: a coding and research agent harness built around the Recursive Language Model (RLM) and the Continual Harness."
+repository = "https://github.com/poolside/poolside-rlm"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+crossterm = "0.28"
+futures = "0.3"
+rig = "0.42"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls"] }
+
+# TUI
+ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[workspace.lints.clippy]
+# `agent`/`context`/`memory` are meaningful domain terms in an agent harness.
+module_inception = "allow"
