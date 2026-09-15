@@ -4,7 +4,7 @@
 //! in real time via `MultiTurnStreamItem`; committed messages are persisted to
 //! a `Vec<Message>` history so the model remembers across turns.
 
-use crate::PoolState;
+use crate::CalcinatorState;
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
     MouseEventKind,
@@ -88,7 +88,7 @@ impl App {
     }
 }
 
-pub async fn run(state: &PoolState, agent: &rig::Agent) -> anyhow::Result<()> {
+pub async fn run(state: &CalcinatorState, agent: &rig::Agent) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
     if let Err(error) = crossterm::execute!(std::io::stdout(), EnableMouseCapture) {
         ratatui::restore();
@@ -105,7 +105,7 @@ pub async fn run(state: &PoolState, agent: &rig::Agent) -> anyhow::Result<()> {
 
 async fn run_loop(
     terminal: &mut DefaultTerminal,
-    state: &PoolState,
+    state: &CalcinatorState,
     agent: &rig::Agent,
 ) -> anyhow::Result<()> {
     let mut app = App::new(&state.factory.default_model);
@@ -231,7 +231,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     let transcript = Paragraph::new(Text::from(lines))
-        .block(Block::default().title(" pool ").borders(Borders::ALL))
+        .block(Block::default().title(" calcinator ").borders(Borders::ALL))
         .wrap(Wrap { trim: false });
     let viewport_height = chat.height.saturating_sub(2);
     let wrapped_line_count = transcript.line_count(chat.width);

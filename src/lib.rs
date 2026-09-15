@@ -1,4 +1,4 @@
-//! `pool` — a coding and research agent harness built around two ideas:
+//! `calcinator` — a coding and research agent harness built around two ideas:
 //!
 //! 1. **The Recursive Language Model (RLM).** Context is treated as *variables*
 //!    (`ctx_*` tools) and work is delegated to *recursive subagents*
@@ -12,7 +12,7 @@
 //!    state that the agent refines through small, evidence-backed updates
 //!    (recorded in an append-only reflection log).
 //!
-//! Together these let `pool` do general, long-horizon coding and research work
+//! Together these let `calcinator` do general, long-horizon coding and research work
 //! while managing its own context. See `README.md` and `AGENTS.md`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -55,7 +55,7 @@ pub enum SubAgentMode {
     Fork,
 }
 
-pub const POOL_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CALCINATOR_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Terminal palette.
 pub const COLORED: &str = "\x1b[38;5;33m";
@@ -67,7 +67,7 @@ pub const MAX_SUBAGENT_DEPTH: usize = 8;
 /// Shared, interior-mutable state handed to every tool. Tools clone this cheaply
 /// (it is a bundle of `Arc`s).
 #[derive(Clone)]
-pub struct PoolState {
+pub struct CalcinatorState {
     pub factory: Arc<ModelFactory>,
     pub context: Arc<RwLock<ContextStore>>,
     pub harness: Arc<RwLock<ContinualHarness>>,
@@ -76,7 +76,7 @@ pub struct PoolState {
     pub config: Arc<Config>,
 }
 
-impl PoolState {
+impl CalcinatorState {
     pub fn with_factory(factory: ModelFactory, harness: ContinualHarness, config: Config) -> Self {
         Self {
             factory: Arc::new(factory),
@@ -87,14 +87,14 @@ impl PoolState {
         }
     }
 
-    /// Persist just the context variables to `.pool/ctx.json`.
+    /// Persist just the context variables to `.calcinator/ctx.json`.
     pub fn save_context(&self) {
         let dir = {
             let h = self.harness.read().unwrap();
             h.dir().to_path_buf()
         };
         if let Err(e) = self.context.read().unwrap().save(&dir) {
-            tracing_or_eprint(&format!("pool: failed to save context: {e}"));
+            tracing_or_eprint(&format!("calcinator: failed to save context: {e}"));
         }
     }
 
@@ -109,10 +109,10 @@ impl PoolState {
         let dir = h.dir().to_path_buf();
         let ctx_dir = dir.clone();
         if let Err(e) = self.context.read().unwrap().save(&ctx_dir) {
-            tracing_or_eprint(&format!("pool: failed to save context: {e}"));
+            tracing_or_eprint(&format!("calcinator: failed to save context: {e}"));
         }
         if let Err(e) = h.save() {
-            tracing_or_eprint(&format!("pool: failed to save harness: {e}"));
+            tracing_or_eprint(&format!("calcinator: failed to save harness: {e}"));
         }
     }
 }

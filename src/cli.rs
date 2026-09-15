@@ -6,11 +6,11 @@ use clap::Parser;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-/// `pool` — a coding & research agent harness (RLM + Continual Harness).
+/// `calcinator` — a coding & research agent harness (RLM + Continual Harness).
 #[derive(Parser, Clone, Debug)]
 #[command(
-    name = "pool",
-    bin_name = "pool",
+    name = "calcinator",
+    bin_name = "calcinator",
     version,
     about = "A coding and research agent built around the Recursive Language Model and the Continual Harness."
 )]
@@ -23,11 +23,13 @@ pub struct Config {
     #[arg(long)]
     pub model: Option<String>,
 
-    /// Provider backend. Only `openai` (OpenAI-compatible) is supported.
+    /// Provider backend: `openai` (OpenAI-compatible, default) or `poolside`
+    /// (Poolside's `https://inference.poolside.ai/v1` endpoint, using the
+    /// desktop app's credential store or `POOLSIDE_API_KEY`).
     #[arg(long, default_value = "openai")]
     pub provider: String,
 
-    /// Session workspace directory holding `.pool/` (default: ~/.pool).
+    /// Session workspace directory holding `.calcinator/` (default: ~/.calcinator).
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
 
@@ -56,10 +58,13 @@ pub struct Config {
     pub list_tools: bool,
 }
 
-/// The session root directory. The harness lives in `root/.pool/`.
+/// The session root directory. The harness lives in `root/.calcinator/`.
 pub fn default_workspace() -> PathBuf {
-    if let Ok(dir) = std::env::var("POOL_WORKSPACE") {
-        return PathBuf::from(dir);
+    // `CALCINATOR_WORKSPACE` is primary; `POOL_WORKSPACE` kept as a legacy alias.
+    for var in ["CALCINATOR_WORKSPACE", "POOL_WORKSPACE"] {
+        if let Ok(dir) = std::env::var(var) && !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
     }
     std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -67,9 +72,9 @@ pub fn default_workspace() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// Path to the `.pool/` state directory under a session root.
-fn pool_dir(root: &Path) -> PathBuf {
-    root.join(".pool")
+/// Path to the `.calcinator/` state directory under a session root.
+fn state_dir(root: &Path) -> PathBuf {
+    root.join(".calcinator")
 }
 
 /// Entry point used by the binary.
@@ -84,14 +89,14 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     let root = cfg.workspace.clone().unwrap_or_else(default_workspace);
-    let dir = pool_dir(&root);
+    let dir = state_dir(&root);
     std::fs::create_dir_all(&dir).ok();
 
     if cfg.check {
         let harness = crate::harness::ensure_harness(&dir)?;
         let ctx = crate::ContextStore::load(&dir);
-        println!("pool workspace: {}", root.display());
-        println!("pool state dir: {}", dir.display());
+        println!("calcinator workspace: {}", root.display());
+        println!("calcinator state dir: {}", dir.display());
         println!(
             "harness: {} prompts, {} memories, {} skills, {} subagents, {} reflections",
             harness.state.prompts.len(),
@@ -106,15 +111,18 @@ pub async fn run() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    if cfg.provider != "openai" {
-        anyhow::bail!("unsupported provider `{}` (set OPENAI_API_KEY + OPENAI_BASE_URL for openai)", cfg.provider);
+    if cfg.provider != "openai" && cfg.provider != "poolside" {
+        anyhow::bail!(
+            "unsupported provider `{}` (use --provider openai | poolside)",
+            cfg.provider
+        );
     }
 
     let harness = crate::harness::ensure_harness(&dir)
         .with_context(|| format!("initializing harness in {}", dir.display()))?;
-    let factory = crate::ModelFactory::from_env()
-        .context("building model factory (set OPENAI_API_KEY)")?;
-    let state = crate::PoolState::with_factory(factory, harness, cfg.clone());
+    let factory = crate::ModelFactory::from_config(&cfg.provider, cfg.model.as_deref())
+        .context("building model factory (set OPENAI_API_KEY or POOLSIDE_API_KEY)")?;
+    let state = crate::CalcinatorState::with_factory(factory, harness, cfg.clone());
 
     let agent = crate::agent::build_main_agent(&state);
     state.save_all();

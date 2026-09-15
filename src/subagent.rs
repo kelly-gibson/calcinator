@@ -12,13 +12,13 @@
 
 use crate::agent;
 use crate::tools;
-use crate::{PoolState, SubAgentMode, SubAgentSpec, ToolError, MAX_SUBAGENT_DEPTH};
+use crate::{CalcinatorState, SubAgentMode, SubAgentSpec, ToolError, MAX_SUBAGENT_DEPTH};
 use rig::prelude::*;
 use std::sync::atomic::Ordering;
 
 /// Build a subagent `Agent` from a spec + resolved overrides.
 pub fn build_subagent(
-    state: &PoolState,
+    state: &CalcinatorState,
     spec: &SubAgentSpec,
     model_override: Option<&str>,
 ) -> rig::Agent {
@@ -54,7 +54,7 @@ fn parse_mode(s: Option<&str>) -> Option<SubAgentMode> {
         Some("fork") => Some(SubAgentMode::Fork),
         Some(other) => {
             tracing_or_eprint(&format!(
-                "pool: unknown subagent mode `{other}`, defaulting to isolated"
+                "calcinator: unknown subagent mode `{other}`, defaulting to isolated"
             ));
             None
         }
@@ -68,7 +68,7 @@ fn tracing_or_eprint(msg: &str) {
 
 /// Run a named subagent to completion and return its summary.
 pub async fn spawn(
-    state: &PoolState,
+    state: &CalcinatorState,
     name: &str,
     task: &str,
     mode_str: Option<&str>,

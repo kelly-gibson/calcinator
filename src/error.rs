@@ -1,4 +1,4 @@
-//! Error types for pool.
+//! Error types for calcinator.
 use thiserror::Error;
 
 /// Errors produced by builtin tools. Every tool returns `Result<Output,

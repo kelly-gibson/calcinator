@@ -1,6 +1,6 @@
 //! The Continual Harness.
 //!
-//! Implements the second pillar of `pool` — *durable, session-local state that
+//! Implements the second pillar of `calcinator` — *durable, session-local state that
 //! the agent refines through small, evidence-backed updates*. A harness persists
 //! four kinds of supplemental state, all of which the supervisor can mutate at
 //! runtime and all of which survive between runs:

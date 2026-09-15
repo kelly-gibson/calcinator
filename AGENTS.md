@@ -1,18 +1,22 @@
-# AGENTS.md — developer guide for `pool`
+# AGENTS.md — developer guide for `calcinator`
 
 This file is the on-boarding + working guide for contributors editing the
-`pool` harness itself.
+`calcinator` harness itself.
 
 ## Toolchain & environment
 
 - **Rust**: nightly (`rustc 1.100.0-nightly`). Edition 2024.
-- **Provider**: OpenAI-compatible. Requires `OPENAI_API_KEY` and honors
-  `OPENAI_BASE_URL` (so local/OSS endpoints work) and `OPENAI_MODEL`.
+- **Provider**: OpenAI-compatible, selectable via `--provider`. `openai` reads
+  `OPENAI_API_KEY` and honors `OPENAI_BASE_URL` (so local/OSS endpoints work) and
+  `OPENAI_MODEL`. `poolside` reads the bearer token from
+  `~/.config/poolside/credentials.json` or `POOLSIDE_API_KEY`, targets
+  `https://inference.poolside.ai/v1`, and defaults to `poolside/laguna-s-2.1`
+  (`POOLSIDE_MODEL` to override).
 
 ## Build / test commands
 
 ```bash
-cargo build            # → ./target/debug/pool
+cargo build            # → ./target/debug/calcinator
 cargo test             # unit tests (lib only; no model calls)
 cargo clippy --all     # strictness
 ```
@@ -25,8 +29,8 @@ Quick API sanity without a model:
 
 ```bash
 cargo build
-./target/debug/pool --check        # prints harness + tool summary, no key needed
-./target/debug/pool --list-tools   # prints the 24 tool names
+./target/debug/calcinator --check        # prints harness + tool summary, no key needed
+./target/debug/calcinator --list-tools   # prints the 24 tool names
 ```
 
 ## Where the rig 0.42 API is pinned
@@ -66,11 +70,14 @@ Verified 0.42 surface used by this codebase:
 
 ## Module map
 
-- `lib.rs` — `SubAgentMode`, `PoolState` (Arc-shared `ModelFactory` +
+- `lib.rs` — `SubAgentMode`, `CalcinatorState` (Arc-shared `ModelFactory` +
   `RwLock<ContextStore>` + `RwLock<ContinualHarness>` + `AtomicUsize` depth),
   `run()`.
 - `cli.rs` — `clap::Parser` `Config`, async `run()` (dispatch to TUI/REPL/single).
-- `provider.rs` — `ModelFactory::from_env()` + `resolve_model()`.
+- `provider.rs` — `ModelFactory::from_env()` (openai) + `from_poolside()` (Poolside
+  endpoint, token from `~/.config/poolside/credentials.json` or `POOLSIDE_API_KEY`,
+  default model `poolside/laguna-s-2.1`) + `from_config(provider, model_override)`
+  + `resolve_model()`.
 - `agent.rs` — `new_agent(...)` low-level builder; `build_main_agent(...)`
   assembles the preamble (base RLM/CH guide + supplemental prompts + skills +
   subagent names from the harness) and the full tool `catalog`.
@@ -84,7 +91,7 @@ Verified 0.42 surface used by this codebase:
 - `context.rs` — `ContextStore` (BTreeMap variables + `set/get/append/delete/
   search/fold`).
 - `harness.rs` — `ContinualHarness` (`HarnessState` serialized to
-  `.pool/state.json`; `load`/`save` are graceful on corrupt/missing;
+  `.calcinator/state.json`; `load`/`save` are graceful on corrupt/missing;
   evidence-backed `add_prompt`/`store_memory`/`define_skill`/`define_subagent`/
   `reflect`).
 - `tui.rs` / `repl.rs` — front-ends.
@@ -104,9 +111,9 @@ Verified 0.42 surface used by this codebase:
 
 ## State persistence
 
-- State lives under the workspace dir (`~/.pool` by default; `$POOL_WORKSPACE` or
+- State lives under the workspace dir (`~/.calcinator` by default; `$CALCINATOR_WORKSPACE` or
   `--workspace` override). Files: `state.json` (harness) and `ctx.json` (context
-  variables). Writes are atomic (temp file + rename). `pool --check` must work
+  variables). Writes are atomic (temp file + rename). `calcinator --check` must work
   without a model key; loading corrupt state falls back to defaults (tested).
 
 ## Testing

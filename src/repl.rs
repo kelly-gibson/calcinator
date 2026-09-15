@@ -1,12 +1,12 @@
 //! Plain-text front-ends for non-interactive / piped use.
 
-use crate::{PoolState, COLORED, ANSI_RESET};
+use crate::{CalcinatorState, COLORED, ANSI_RESET};
 use rig::message::Message;
 use rig::prelude::Chat;
 use std::io::{BufRead, Write};
 
 /// Run a single prompt to completion and print the result.
-pub async fn run_single(state: &PoolState, agent: &rig::Agent, prompt: &str) -> anyhow::Result<()> {
+pub async fn run_single(state: &CalcinatorState, agent: &rig::Agent, prompt: &str) -> anyhow::Result<()> {
     let mut history: Vec<Message> = Vec::new();
     let out = agent
         .chat(prompt.to_string(), &mut history)
@@ -19,10 +19,10 @@ pub async fn run_single(state: &PoolState, agent: &rig::Agent, prompt: &str) -> 
 }
 
 /// Line-based REPL reading prompts from stdin until EOF.
-pub async fn run_repl(state: &PoolState, agent: &rig::Agent) -> anyhow::Result<()> {
+pub async fn run_repl(state: &CalcinatorState, agent: &rig::Agent) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
     println!(
-        "{COLORED}pool{} — coding + research agent (RLM harness). Type /help for commands.",
+        "{COLORED}calcinator{} — coding + research agent (RLM harness). Type /help for commands.",
         ANSI_RESET
     );
     let mut history: Vec<Message> = Vec::new();
@@ -63,7 +63,7 @@ pub async fn run_repl(state: &PoolState, agent: &rig::Agent) -> anyhow::Result<(
     Ok(())
 }
 
-async fn handle_repl_command(cmd: &str, state: &PoolState) -> anyhow::Result<()> {
+async fn handle_repl_command(cmd: &str, state: &CalcinatorState) -> anyhow::Result<()> {
     let (head, _args) = cmd.split_once(char::is_whitespace).unwrap_or((cmd, ""));
     match head {
         "help" => {

@@ -1,4 +1,4 @@
-//! pool's tool set.
+//! calcinator's tool set.
 //!
 //! Four families of tools:
 //! - **Coding / research** primitives (`read_file`, `write_file`, `str_replace`,
@@ -13,7 +13,7 @@
 
 use crate::error::ToolError;
 use crate::subagent;
-use crate::{PoolState, SubAgentSpec};
+use crate::{CalcinatorState, SubAgentSpec};
 use rig::tool::{
     DynamicTool, IntoToolOutput, Tool, ToolContext, ToolExecutionError,
 };
@@ -72,10 +72,10 @@ macro_rules! define_tool {
         $(#[$m])*
         #[derive(Clone)]
         pub struct $name {
-            pub state: PoolState,
+            pub state: CalcinatorState,
         }
         impl $name {
-            pub fn new(state: PoolState) -> Self {
+            pub fn new(state: CalcinatorState) -> Self {
                 Self { state }
             }
             pub const TOOL_NAME: &'static str = $tool_name;
@@ -431,7 +431,7 @@ define_tool!(
     },
     |_, _, a| {
         let client = reqwest::Client::builder()
-            .user_agent(format!("pool/{}", crate::POOL_VERSION))
+            .user_agent(format!("calcinator/{}", crate::CALCINATOR_VERSION))
             .timeout(std::time::Duration::from_secs(a.timeout_secs.unwrap_or(30)))
             .build()?;
         let resp = client.get(&a.url).send().await?;
@@ -876,7 +876,7 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
 ];
 
 /// Build the full dynamic tool catalog for the main agent.
-pub fn catalog(state: PoolState) -> Vec<DynamicTool> {
+pub fn catalog(state: CalcinatorState) -> Vec<DynamicTool> {
     let s = state;
     let mut v: Vec<DynamicTool> = Vec::with_capacity(ALL_TOOL_NAMES.len());
     v.push(to_dynamic(ReadFile::new(s.clone())));
@@ -907,7 +907,7 @@ pub fn catalog(state: PoolState) -> Vec<DynamicTool> {
 }
 
 /// Build a tool set containing only the named tools (empty list = all tools).
-pub fn catalog_filtered(state: PoolState, allowed: &[String]) -> Vec<DynamicTool> {
+pub fn catalog_filtered(state: CalcinatorState, allowed: &[String]) -> Vec<DynamicTool> {
     if allowed.is_empty() {
         return catalog(state);
     }

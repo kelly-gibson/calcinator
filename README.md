@@ -1,6 +1,6 @@
-# pool — a coding & research agent harness (RLM + Continual Harness)
+# calcinator — a coding & research agent harness (RLM + Continual Harness)
 
-`pool` is a long-running coding and research agent built in Rust on
+`calcinator` is a long-running coding and research agent built in Rust on
 [`rig`](https://github.com/0xPlaygrounds/rig) (v0.42). It is organised around
 two core abstractions:
 
@@ -14,7 +14,7 @@ two core abstractions:
 
 2. **The Continual Harness** — supplemental prompts, memories, skills and
    reusable subagent specifications are stored as **durable, session-local** state
-   (under `.pool/`) that the agent refines through small, evidence-backed updates
+   (under `.calcinator/`) that the agent refines through small, evidence-backed updates
    (recorded in an append-only reflection log).
 
 > Inspiration: [RLM (Prime Intellect)](https://www.primeintellect.ai/blog/rlm),
@@ -26,14 +26,21 @@ two core abstractions:
 ## Requirements
 
 - Rust nightly (`rustc 1.100.0-nightly` / `cargo 1.100.0-nightly`), edition 2024.
-- An OpenAI-compatible endpoint: set `OPENAI_API_KEY` and (optionally)
-  `OPENAI_BASE_URL` to point at a local/OSS server. `OPENAI_MODEL` overrides the
-  default (`gpt-4o`).
+- A provider backend:
+  - **OpenAI-compatible** (`--provider openai`, default): set `OPENAI_API_KEY` and
+    (optionally) `OPENAI_BASE_URL` to point at a local/OSS server. `OPENAI_MODEL`
+    overrides the default (`gpt-4o`).
+  - **Poolside** (`--provider poolside`): uses the Poolside inference endpoint
+    (`https://inference.poolside.ai/v1`, OpenAI-compatible). The bearer token is
+    picked up automatically from the same credential store the Poolside desktop
+    app uses — `~/.config/poolside/credentials.json` (authenticate with the
+    Poolside CLI) — or you can pass it explicitly via `POOLSIDE_API_KEY`.
+    `POOLSIDE_MODEL` overrides the default (`poolside/laguna-s-2.1`).
 
 ## Build & test
 
 ```bash
-cargo build          # dev binary at ./target/debug/pool
+cargo build          # dev binary at ./target/debug/calcinator
 cargo test           # unit tests for ContextStore + ContinualHarness
 cargo clippy --all   # (optional)
 ```
@@ -42,25 +49,28 @@ cargo clippy --all   # (optional)
 
 ```bash
 # Interactive TUI (stdin is a tty)
-./target/debug/pool
+./target/debug/calcinator
 
 # Force the text REPL even on a tty
-./target/debug/pool --no-tty
+./target/debug/calcinator --no-tty
 
 # Single prompt, non-interactive (good for pipes / scripts)
-./target/debug/pool "read Cargo.toml and summarize its dependencies"
+./target/debug/calcinator "read Cargo.toml and summarize its dependencies"
+
+# Use the Poolside provider ("just like the desktop app")
+./target/debug/calcinator --provider poolside --model laguna-s-2.1 "explain the RLM harness"
 
 # Per-project session state
-POOL_WORKSPACE=/my/project ./target/debug/pool
+CALCINATOR_WORKSPACE=/my/project ./target/debug/calcinator
 ```
 
 ## CLI
 
 ```
-pool [OPTIONS] [PROMPT]
+calcinator [OPTIONS] [PROMPT]
   --model <MODEL>        Model override (e.g. gpt-4o, google/gemini-2.0-flash)
-  --provider openai      Only openai-compatible is supported
-  --workspace <DIR>      Session workspace (default: $POOL_WORKSPACE or ~/.pool)
+  --provider openai|poolside  Provider backend (default openai; poolside uses ~/.config/poolside credentials)
+  --workspace <DIR>      Session workspace (default: $CALCINATOR_WORKSPACE or ~/.calcinator)
   --max-turns <N>        Main-agent tool-loop turns per prompt (default 50)
   --max-tokens <N>       Generation tokens per completion (default 8192)
   --tty / --no-tty       Force TUI / force REPL
@@ -71,10 +81,10 @@ pool [OPTIONS] [PROMPT]
 
 ## Workspace / durable state
 
-Defaults to `~/.pool` (or `$POOL_WORKSPACE`). It holds:
+Defaults to `~/.calcinator` (or `$CALCINATOR_WORKSPACE`). It holds:
 
 ```
-.pool/
+.calcinator/
 ├── state.json          # ContinualHarness state (prompts, memories, skills,
 │                       # subagent specs, reflections)
 └── ctx.json            # RLM context variables (ContextStore)
@@ -87,7 +97,7 @@ missing state degrades gracefully to a fresh harness.
 
 ```
 src/
-  lib.rs        crate root: SubAgentMode, PoolState, run()
+  lib.rs        crate root: SubAgentMode, CalcinatorState, run()
   cli.rs        clap Config + async run() dispatch (TUI vs REPL vs single-shot)
   provider.rs   ModelFactory: openai-compatible client from env
   agent.rs      new_agent() builder + build_main_agent() (preamble wires RLM+CH)

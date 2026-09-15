@@ -1,7 +1,7 @@
-//! Agent construction. The main `pool` agent is built with the full tool catalog
+//! Agent construction. The main `calcinator` agent is built with the full tool catalog
 //! and a preamble that encodes the RLM / Continual-Harness operational model.
 
-use crate::{harness::ContinualHarness, tools, PoolState};
+use crate::{harness::ContinualHarness, tools, CalcinatorState};
 use rig::prelude::*;
 use rig::tool::DynamicTool;
 
@@ -27,7 +27,7 @@ pub fn new_agent(
 /// Assemble the main agent's preamble from the base operational guide plus the
 /// harness's live supplemental prompts and skill descriptions (so the model acts
 /// on its own most recent, evidence-backed refinements).
-pub fn build_main_agent(state: &PoolState) -> rig::Agent {
+pub fn build_main_agent(state: &CalcinatorState) -> rig::Agent {
     let model = state.factory.resolve_model(state.config.model.as_deref());
     let harness = state.harness.read().expect("harness lock poisoned");
     let preamble = assembled_preamble(&harness);
@@ -74,7 +74,7 @@ fn assembled_preamble(harness: &ContinualHarness) -> String {
     out
 }
 
-const BASE_PREAMBLE: &str = r#"You are `pool`, a coding-and-research agent built for general, long‑running work. You manage your own context using the Recursive Language Model (RLM) paradigm and refine your behaviour through the Continual Harness.
+const BASE_PREAMBLE: &str = r#"You are `calcinator`, a coding-and-research agent built for general, long‑running work. You manage your own context using the Recursive Language Model (RLM) paradigm and refine your behaviour through the Continual Harness.
 
 ## Core operating model
 
@@ -89,7 +89,7 @@ Your conversation window is NOT a dumping ground. Treat context as *variables* a
 Always fold a subagent's output back into a variable with `ctx_set`/`ctx_append` so you can keep the window short. Nested subagents are allowed but are depth-limited; prefer finishing work in the current agent.
 
 ### 3. The Continual Harness (durable, session-local state)
-Your supplemental prompts, memories, skills, and reusable subagent specifications are durable state under `.pool/` for this session. Refine them through small, evidence-backed updates using the `harness_*` tools, and log *why* with `harness_reflect`. Concretely:
+Your supplemental prompts, memories, skills, and reusable subagent specifications are durable state under `.calcinator/` for this session. Refine them through small, evidence-backed updates using the `harness_*` tools, and log *why* with `harness_reflect`. Concretely:
 - `harness_store_memory` / `harness_recall_memory` persist decisions, preferences, and architecture notes across turns and runs.
 - `harness_define_skill` records reusable capability descriptions; `harness_append_prompt` / `harness_refine_prompt` evolve your system guidance.
 - A subagent spec defined via `harness_define_subagent` (JSON in the `config` field) becomes callable by name via `spawn_sub_agent`.
