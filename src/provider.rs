@@ -68,7 +68,7 @@ fn poolside_api_key() -> anyhow::Result<String> {
         .or_else(|| {
             std::env::var_os("HOME")
                 .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
+                .map(|h| PathBuf::from(h).join(".config"))
         })
         .unwrap_or_else(|| PathBuf::from("."))
         .join("poolside");

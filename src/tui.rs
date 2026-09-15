@@ -147,11 +147,18 @@ async fn run_loop(
                 app.status = "thinking".into();
 
                 // Manual conversation history supplied to each prompt; the
-                // agent executes tools across up to `max_turns` turns.
+                // agent executes tools across up to `max_turns` turns. Prepend a
+                // fresh efference-layer system header each turn (dropped below so
+                // it never duplicates across turns).
+                let mut seed = vec![Message::system(
+                    state.pipeline.read().unwrap().system_header(),
+                )];
+                seed.extend(history.iter().cloned());
                 let mut stream = agent
                     .stream_prompt(prompt.as_str())
-                    .history(history.clone())
+                    .history(seed)
                     .max_turns(max_turns)
+                    .max_invalid_tool_call_retries(2)
                     .await;
                 let mut response = String::new();
                 let mut final_messages = None;

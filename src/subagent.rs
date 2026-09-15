@@ -102,8 +102,10 @@ pub async fn spawn(
 
     let agent = build_subagent(state, &spec, model);
 
-    // Seed prior context for a `fork` subagent.
+    // Seed prior context for a `fork` subagent (and the live system-state header
+    // for every subagent, so the efference loop is visible to delegates too).
     let mut history: Vec<Message> = Vec::new();
+    history.push(Message::system(state.pipeline.read().unwrap().system_header()));
     if mode == SubAgentMode::Fork {
         for v in task_vars {
             let val = {
@@ -132,6 +134,7 @@ pub async fn spawn(
         .prompt(Message::user(task))
         .history(history)
         .max_turns(turns)
+        .max_invalid_tool_call_retries(2)
         .extended_details()
         .await
         .map_err(|e| ToolError::msg(format!("subagent run failed: {e}")))?;

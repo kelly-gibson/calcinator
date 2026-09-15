@@ -2,24 +2,45 @@
 
 use crate::{CalcinatorState, COLORED, ANSI_RESET};
 use rig::message::Message;
-use rig::prelude::Chat;
+use rig::prelude::Prompt;
 use std::io::{BufRead, Write};
 
-/// Run a single prompt to completion and print the result.
-pub async fn run_single(state: &CalcinatorState, agent: &rig::Agent, prompt: &str) -> anyhow::Result<()> {
-    let mut history: Vec<Message> = Vec::new();
-    let out = agent
-        .chat(prompt.to_string(), &mut history)
+/// Live system-state header injected as a fresh `system` message each turn so
+/// the model acts on the efference layer's current estimate of the repo/session.
+fn system_header(state: &CalcinatorState) -> Message {
+    Message::system(state.pipeline.read().unwrap().system_header())
+}
+
+/// Run a single prompt to completion (with up to `max_turns` of tool use) and
+/// print the result. Persists durable state (context vars, harness edits,
+/// efference `pipeline.json`) on exit.
+pub async fn run_single(
+    state: &CalcinatorState,
+    agent: &rig::Agent,
+    prompt: &str,
+    max_turns: usize,
+) -> anyhow::Result<()> {
+    let header = system_header(state);
+    let history: Vec<Message> = vec![header];
+    let resp = agent
+        .prompt(prompt.to_string())
+        .max_turns(max_turns)
+        .max_invalid_tool_call_retries(2)
+        .history(history)
+        .extended_details()
         .await
         .map_err(|e| anyhow::anyhow!("agent run failed: {e}"))?;
-    println!("{out}");
-    // Persist whatever the run committed (context variables, harness edits).
+    println!("{}", resp.output);
     state.save_all();
     Ok(())
 }
 
 /// Line-based REPL reading prompts from stdin until EOF.
-pub async fn run_repl(state: &CalcinatorState, agent: &rig::Agent) -> anyhow::Result<()> {
+pub async fn run_repl(
+    state: &CalcinatorState,
+    agent: &rig::Agent,
+    max_turns: usize,
+) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
     println!(
         "{COLORED}calcinator{} — coding + research agent (RLM harness). Type /help for commands.",
@@ -49,9 +70,32 @@ pub async fn run_repl(state: &CalcinatorState, agent: &rig::Agent) -> anyhow::Re
             continue;
         }
 
-        match agent.chat(line.to_string(), &mut history).await {
-            Ok(out) => {
-                println!("{out}");
+        // Inject the live efference-layer header as a fresh system message each
+        // turn, then run with a multi-turn budget so the model can call tools
+        // across several completions. The header is prepended to a fresh vec
+        // (header + prior history) and dropped again afterwards so it never
+        // accumulates across turns.
+        let mut full = vec![system_header(state)];
+        full.extend(history.iter().cloned());
+        match agent
+            .prompt(line.to_string())
+            .max_turns(max_turns)
+            .max_invalid_tool_call_retries(2)
+            .history(full)
+            .extended_details()
+            .await
+        {
+            Ok(resp) => {
+                println!("{}", resp.output);
+                // `resp.messages` = [header, ..prior history, <new turns>];
+                // drop the header (index 0) so `history` stays header-free.
+                if let Some(mut messages) = resp.messages {
+                    history = if messages.len() > 1 {
+                        messages.split_off(1)
+                    } else {
+                        Vec::new()
+                    };
+                }
             }
             Err(e) => {
                 println!("{}agent error: {e}{}", COLORED, ANSI_RESET);

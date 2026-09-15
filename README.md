@@ -74,10 +74,36 @@ calcinator [OPTIONS] [PROMPT]
   --max-turns <N>        Main-agent tool-loop turns per prompt (default 50)
   --max-tokens <N>       Generation tokens per completion (default 8192)
   --tty / --no-tty       Force TUI / force REPL
+  --plan <GOAL>          Phase-3: emit a JSON tool-call DAG, then execute it
   --check                Print harness + tool summary and exit (no key needed)
   --list-tools           List known tool names and exit
   -V, --version          Print version
 ```
+
+## Predictive-control / efference layer
+
+On top of RLM + the Continual Harness, every tool call (in the supervisor
+**and** in every recursive subagent) flows through a small per-cycle loop
+mirroring Internal Control Theory:
+
+- **Forward model** — a cheap pre-flight check on a *copy* of the outgoing
+  command (the efference copy) that blocks obviously destructive actions
+  (e.g. `rm -rf /`, `mkfs`) and flags workspace-escaping paths.
+- **State estimator** — a Kalman-style snapshot of repo/session ground truth
+  (modified files, failing tests, last exit code, observation count) updated
+  from each tool's *observed* side effects (reafference). Persisted to
+  `.calcinator/pipeline.json` so it survives window truncation.
+- **Corollary discharge** — a deterministic pruner that strips routine
+  operational noise from tool output before it reaches the model's context
+  window (head/tail truncation; error traces preserved).
+- **Sensory Prediction Error (SPE)** — the prediction-error signal logged when
+  observation diverges from expectation (e.g. a non-zero exit code, a failed
+  assertion). Inspect with `harness_list_errors`, clear with
+  `harness_clear_errors`.
+
+Each turn the model also receives an `=== ESTIMATED SYSTEM STATE ===` system
+header (injected by the TUI/REPL/subagent entry points) so it acts on the
+current ground-truth estimate rather than a stale transcript.
 
 ## Workspace / durable state
 
@@ -87,7 +113,9 @@ Defaults to `~/.calcinator` (or `$CALCINATOR_WORKSPACE`). It holds:
 .calcinator/
 ├── state.json          # ContinualHarness state (prompts, memories, skills,
 │                       # subagent specs, reflections)
-└── ctx.json            # RLM context variables (ContextStore)
+├── ctx.json            # RLM context variables (ContextStore)
+└── pipeline.json       # efference layer: SystemState (files, tests, exit code,
+                        # observations, SPE log)
 ```
 
 State is loaded at startup and saved after each turn (and on exit). Corrupt or
@@ -101,12 +129,14 @@ src/
   cli.rs        clap Config + async run() dispatch (TUI vs REPL vs single-shot)
   provider.rs   ModelFactory: openai-compatible client from env
   agent.rs      new_agent() builder + build_main_agent() (preamble wires RLM+CH)
-  tools.rs      24 tools across 4 families + to_dynamic adapter + catalog()
+  tools.rs      26 tools across 5 families + to_dynamic/to_dynamic_pipelined + catalog()
   subagent.rs   build_subagent() + spawn() (isolated/fork modes, depth guard)
   context.rs    ContextStore: RLM variables (get/set/append/list/search/fold)
   harness.rs    ContinualHarness: durable prompts/memories/skills/subagents
   tui.rs        ratatui streaming UI (ratcode-derived)
   repl.rs       line-based REPL + single-shot prompt mode
+  pipeline.rs   efference layer: ForwardModel + StateEstimator + ContextPruner (SPE)
+  plan.rs       Phase-3 planner: Plan/PlanNode DAG + ToolHandle registry + DagExecutor
   main.rs       thin async entry point
 ```
 
@@ -118,6 +148,7 @@ src/
 | RLM context vars | `ctx_set`, `ctx_get`, `ctx_append`, `ctx_list`, `ctx_delete` |
 | Recursive subagents | `spawn_sub_agent` (`mode: isolated \| fork`, `task_vars`, `model`, `max_turns`) |
 | Continual Harness | `harness_store_memory`, `harness_recall_memory`, `harness_list_memories`, `harness_define_skill`, `harness_list_skills`, `harness_update_prompt`, `harness_list_prompts`, `harness_define_subagent`, `harness_list_subagents`, `harness_reflect`, `harness_save` |
+| Efference layer | `harness_list_errors`, `harness_clear_errors` (inspect/clear prediction errors + the live `pipeline.json` state) |
 
 ### RLM in practice
 

@@ -12,6 +12,7 @@
 //!   `harness_reflect`, `harness_save`).
 
 use crate::error::ToolError;
+use crate::pipeline::to_dynamic_pipelined;
 use crate::subagent;
 use crate::{CalcinatorState, SubAgentSpec};
 use rig::tool::{
@@ -42,9 +43,15 @@ where
             Box::pin(async move {
                 // `Tool::Args` only requires `Deserialize<'de>`, not
                 // `DeserializeOwned`, so parse from a string (like rig's own
-                // arg parser) rather than `from_value`.
-                let parsed: T::Args =
-                    serde_json::from_str(&args.to_string()).map_err(ToolExecutionError::from_error)?;
+                // arg parser) rather than `from_value`. Some providers emit
+                // `{}`, `null`, or `""` for zero-arg tools; serde_json
+                // deserializes the unit type `()` from `null` (not `{}`), so try
+                // the raw value, then `{}`, then `null` to accept any of these
+                // forms while still validating real args for struct tools.
+                let parsed: T::Args = serde_json::from_str(&args.to_string())
+                    .or_else(|_| serde_json::from_str("{}"))
+                    .or_else(|_| serde_json::from_str("null"))
+                    .map_err(ToolExecutionError::from_error)?;
                 match tool.call(ctx, parsed).await {
                     Ok(out) => out.into_tool_output(),
                     Err(e) => Err(tool.map_error(e)),
@@ -407,7 +414,10 @@ define_tool!(
             text.push_str(&stderr);
         }
         if !output.status.success() {
-            text.push_str(&format!("\nexit status: {}", output.status));
+            // Append the raw numeric code; `ExitStatus`'s Display already reads
+            // "exit status: N", so formatting it directly would double the prefix.
+            let code = output.status.code().unwrap_or(-1);
+            text.push_str(&format!("\n[exit code {code}]"));
         }
         Ok(truncate(&text, 20_000))
     });
@@ -861,6 +871,35 @@ define_tool!(
         Ok("saved".into())
     });
 
+define_tool!(
+    /// List prediction errors (Sensory Prediction Errors) recorded by the
+    /// efference layer, with their tool, expectation, observation, and delta.
+    HarnessListErrors, "harness_list_errors", (), "List prediction errors (SPEs) recorded by the efference pipeline.", {"type":"object","properties":{},"required":[]},
+    |this, _, _| {
+        let pl = this.state.pipeline.read().unwrap();
+        let errs = &pl.estimator.state.errors;
+        if errs.is_empty() {
+            Ok("no prediction errors recorded".into())
+        } else {
+            Ok(errs.iter().enumerate().map(|(i, e)| format!(
+                "#{} [{}] tool `{}` expected: {}, observed: {}, delta: {}",
+                i, e.at, e.tool, e.expected, e.actual, e.delta
+            )).collect::<Vec<_>>().join("\n"))
+        }
+    });
+
+define_tool!(
+    /// Clear the recorded prediction-error log. Use this after inspecting /
+    /// acting on the SPEs so each planning cycle starts with a clean sheet.
+    HarnessClearErrors, "harness_clear_errors", (), "Clear the efference layer's recorded prediction errors.", {"type":"object","properties":{},"required":[]},
+    |this, _, _| {
+        let mut pl = this.state.pipeline.write().unwrap();
+        let n = pl.estimator.state.errors.len();
+        pl.estimator.state.errors.clear();
+        pl.save(this.state.harness.read().unwrap().dir())?;
+        Ok(format!("cleared {n} prediction error(s)"))
+    });
+
 // ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
@@ -873,36 +912,43 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     "harness_define_skill", "harness_list_skills", "harness_update_prompt",
     "harness_list_prompts", "harness_define_subagent", "harness_list_subagents",
     "harness_reflect", "harness_save",
+    "harness_list_errors", "harness_clear_errors",
 ];
 
-/// Build the full dynamic tool catalog for the main agent.
+/// Build the full dynamic tool catalog for the main agent. Every tool is
+/// wrapped with the efference pipeline (forward model + state estimator +
+/// corollary discharge) so the supervisor's and subagents' actions are all
+/// predicted, observed, and pruned the same way.
 pub fn catalog(state: CalcinatorState) -> Vec<DynamicTool> {
-    let s = state;
+    let s = state.clone();
+    let pl = state.pipeline.clone();
     let mut v: Vec<DynamicTool> = Vec::with_capacity(ALL_TOOL_NAMES.len());
-    v.push(to_dynamic(ReadFile::new(s.clone())));
-    v.push(to_dynamic(WriteFile::new(s.clone())));
-    v.push(to_dynamic(StrReplace::new(s.clone())));
-    v.push(to_dynamic(Ls::new(s.clone())));
-    v.push(to_dynamic(Grep::new(s.clone())));
-    v.push(to_dynamic(RunShell::new(s.clone())));
-    v.push(to_dynamic(WebFetch::new(s.clone())));
-    v.push(to_dynamic(CtxSet::new(s.clone())));
-    v.push(to_dynamic(CtxGet::new(s.clone())));
-    v.push(to_dynamic(CtxAppend::new(s.clone())));
-    v.push(to_dynamic(CtxList::new(s.clone())));
-    v.push(to_dynamic(CtxDelete::new(s.clone())));
-    v.push(to_dynamic(SpawnSubAgent::new(s.clone())));
-    v.push(to_dynamic(HarnessStoreMemory::new(s.clone())));
-    v.push(to_dynamic(HarnessRecallMemory::new(s.clone())));
-    v.push(to_dynamic(HarnessListMemories::new(s.clone())));
-    v.push(to_dynamic(HarnessDefineSkill::new(s.clone())));
-    v.push(to_dynamic(HarnessListSkills::new(s.clone())));
-    v.push(to_dynamic(HarnessUpdatePrompt::new(s.clone())));
-    v.push(to_dynamic(HarnessListPrompts::new(s.clone())));
-    v.push(to_dynamic(HarnessDefineSubagent::new(s.clone())));
-    v.push(to_dynamic(HarnessListSubagents::new(s.clone())));
-    v.push(to_dynamic(HarnessReflect::new(s.clone())));
-    v.push(to_dynamic(HarnessSave::new(s.clone())));
+    v.push(to_dynamic_pipelined(ReadFile::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(WriteFile::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(StrReplace::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(Ls::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(Grep::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(RunShell::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(WebFetch::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(CtxSet::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(CtxGet::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(CtxAppend::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(CtxList::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(CtxDelete::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(SpawnSubAgent::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessStoreMemory::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessRecallMemory::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessListMemories::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessDefineSkill::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessListSkills::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessUpdatePrompt::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessListPrompts::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessDefineSubagent::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessListSubagents::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessReflect::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessSave::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessListErrors::new(s.clone()), pl.clone()));
+    v.push(to_dynamic_pipelined(HarnessClearErrors::new(s.clone()), pl.clone()));
     v
 }
 

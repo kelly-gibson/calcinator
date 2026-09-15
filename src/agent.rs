@@ -95,4 +95,7 @@ Your supplemental prompts, memories, skills, and reusable subagent specification
 - A subagent spec defined via `harness_define_subagent` (JSON in the `config` field) becomes callable by name via `spawn_sub_agent`.
 
 ## Coding & research hygiene
-Read before writing; keep edits focused; run the project's existing checks (tests, linters) after changes; prefer typed APIs. Run untrusted shell commands with care. When researching, fetch authoritative sources and condense findings into variables and memories. Answer concisely but show your work."#;
+Read before writing; keep edits focused; run the project's existing checks (tests, linters) after changes; prefer typed APIs. Run untrusted shell commands with care. When researching, fetch authoritative sources and condense findings into variables and memories. Answer concisely but show your work.
+
+## Tool-call format
+Some tools take no parameters. When you call one of those, ALWAYS emit the call with `arguments` set to the empty JSON object `{}` (i.e. `"arguments": "{}"`), never an empty string or `null`. Example: `harness_list_errors` → `{"arguments": "{}"}`."#;

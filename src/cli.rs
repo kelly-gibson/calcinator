@@ -56,6 +56,12 @@ pub struct Config {
     /// List known tool names and exit.
     #[arg(long)]
     pub list_tools: bool,
+
+    /// Run a Phase-3 deliberative plan: a planner agent emits a JSON DAG of tool
+    /// calls, then `DagExecutor` runs it deterministically through the efference
+    /// pipeline (forward model + state estimator + corollary discharge).
+    #[arg(long, value_name = "PLAN_GOAL")]
+    pub plan: Option<String>,
 }
 
 /// The session root directory. The harness lives in `root/.calcinator/`.
@@ -127,16 +133,24 @@ pub async fn run() -> anyhow::Result<()> {
     let agent = crate::agent::build_main_agent(&state);
     state.save_all();
 
+    if let Some(goal) = &cfg.plan {
+        // Phase-3: planner agent emits a JSON DAG, DagExecutor runs it.
+        let summary = crate::plan::run_plan(&state, goal).await?;
+        println!("{summary}");
+        state.save_all();
+        return Ok(());
+    }
+
     if let Some(prompt) = &cfg.prompt {
-        crate::repl::run_single(&state, &agent, prompt).await?;
+        crate::repl::run_single(&state, &agent, prompt, cfg.max_turns).await?;
     } else if cfg.tty && std::io::stdin().is_terminal() {
         crate::tui::run(&state, &agent).await?;
     } else if cfg.no_tty {
-        crate::repl::run_repl(&state, &agent).await?;
+        crate::repl::run_repl(&state, &agent, cfg.max_turns).await?;
     } else if std::io::stdin().is_terminal() {
         crate::tui::run(&state, &agent).await?;
     } else {
-        crate::repl::run_repl(&state, &agent).await?;
+        crate::repl::run_repl(&state, &agent, cfg.max_turns).await?;
     }
 
     state.save_all();

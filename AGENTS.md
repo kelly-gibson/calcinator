@@ -27,10 +27,12 @@ cargo clippy --all     # strictness
 
 Quick API sanity without a model:
 
+## Quick sanity (no model key)
+
 ```bash
 cargo build
 ./target/debug/calcinator --check        # prints harness + tool summary, no key needed
-./target/debug/calcinator --list-tools   # prints the 24 tool names
+./target/debug/calcinator --list-tools   # prints the 26 tool names
 ```
 
 ## Where the rig 0.42 API is pinned
@@ -71,9 +73,9 @@ Verified 0.42 surface used by this codebase:
 ## Module map
 
 - `lib.rs` — `SubAgentMode`, `CalcinatorState` (Arc-shared `ModelFactory` +
-  `RwLock<ContextStore>` + `RwLock<ContinualHarness>` + `AtomicUsize` depth),
-  `run()`.
-- `cli.rs` — `clap::Parser` `Config`, async `run()` (dispatch to TUI/REPL/single).
+  `RwLock<ContextStore>` + `RwLock<ContinualHarness>` + `RwLock<Pipeline>` +
+  `AtomicUsize` depth), `run()`, `test_state()` (test-only).
+- `cli.rs` — `clap::Parser` `Config`, async `run()` (dispatch to TUI/REPL/single/`--plan`).
 - `provider.rs` — `ModelFactory::from_env()` (openai) + `from_poolside()` (Poolside
   endpoint, token from `~/.config/poolside/credentials.json` or `POOLSIDE_API_KEY`,
   default model `poolside/laguna-s-2.1`) + `from_config(provider, model_override)`
@@ -81,20 +83,44 @@ Verified 0.42 surface used by this codebase:
 - `agent.rs` — `new_agent(...)` low-level builder; `build_main_agent(...)`
   assembles the preamble (base RLM/CH guide + supplemental prompts + skills +
   subagent names from the harness) and the full tool `catalog`.
-- `tools.rs` — the 24 `Tool` impls (via the `define_tool!` macro), the
-  `to_dynamic<T: Tool + Clone + 'static>` adapter, `catalog()` and
-  `catalog_filtered(state, &[String])`.
+- `tools.rs` — the 26 `Tool` impls (via the `define_tool!` macro), the
+  `to_dynamic<T: Tool + Clone + 'static>` adapter (legacy), `catalog()` and
+  `catalog_filtered(state, &[String])` (both now route through
+  `pipeline::to_dynamic_pipelined`).
+- `pipeline.rs` — efference layer: `ForwardModel`, `StateEstimator`,
+  `ContextPruner`, `SystemState` (persisted to `.calcinator/pipeline.json`),
+  `SensoryError`, `to_dynamic_pipelined` (wraps every tool so the supervisor +
+  subagents share the predictive-control loop), `system_header()`.
+- `plan.rs` — Phase-3 planner: `Plan`/`PlanNode` DAG (JSON in/out) +
+  topological sort, `ToolHandle` registry (by-name dispatch, bypasses the LLM),
+  `DagExecutor` (runs a DAG through the forward model + estimator + pruner with
+  assertions), `run_plan()` (planner agent emits JSON, executor runs it).
 - `subagent.rs` — `build_subagent(spec, model_override)` and
   `spawn(...)` (depth guard via `state.depth`, `isolated`/`fork` seeding of
   `task_vars` as prior `Message::user` turns, runs `agent.prompt(...).max_turns
-  (...).extended_details().await`).
+  (...).extended_details().await`). Every subagent's seed history also starts
+  with the live `system_header()`.
 - `context.rs` — `ContextStore` (BTreeMap variables + `set/get/append/delete/
   search/fold`).
 - `harness.rs` — `ContinualHarness` (`HarnessState` serialized to
   `.calcinator/state.json`; `load`/`save` are graceful on corrupt/missing;
   evidence-backed `add_prompt`/`store_memory`/`define_skill`/`define_subagent`/
   `reflect`).
-- `tui.rs` / `repl.rs` — front-ends.
+- `tui.rs` / `repl.rs` — front-ends; each turn prepends a fresh
+  `Message::system(system_header())` (the efference-layer header) to the chat
+  history, then drops it so it never duplicates across turns.
+- `error.rs` — `ToolError` thiserror enum (8 variants) used by every tool.
+
+## Tooling conventions (efference layer)
+
+Every builtin tool is wrapped by `pipeline::to_dynamic_pipelined` in `catalog()`
+and `catalog_filtered()`, so **all** tool execution — supervisor + subagents +
+DAG executor — is gated by `ForwardModel::pre_flight` (which blocks destructive
+shell commands / workspace-escaping paths) and recorded by `StateEstimator`
+(reafference) then filtered by `ContextPruner` (corollary discharge) before
+reaching the model. The two new tools, `harness_list_errors` and
+`harness_clear_errors`, expose the resulting `SensoryError` (SPE) log backed by
+`.calcinator/pipeline.json`.
 
 ## Conventions when adding a tool
 
