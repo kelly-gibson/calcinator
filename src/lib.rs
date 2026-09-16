@@ -24,6 +24,7 @@ pub mod error;
 pub mod harness;
 pub mod plan;
 pub mod pipeline;
+pub mod prompts;
 pub mod provider;
 pub mod repl;
 pub mod subagent;
@@ -44,6 +45,7 @@ pub use crate::harness::{
 pub use crate::context::ContextStore;
 pub use crate::provider::ModelFactory;
 pub use crate::plan::{DagExecutor, Plan, PlanNode, ToolHandle, run_plan};
+pub use crate::prompts::{PromptBrief, Template, TEMPLATES, route_template};
 pub use crate::pipeline::{
     ContextPruner, Effect, ForwardModel, Pipeline as EfferenceLayer, Prediction,
     SensoryError, StateEstimator, SystemState, to_dynamic_pipelined,

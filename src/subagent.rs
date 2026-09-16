@@ -48,6 +48,24 @@ fn assemble_preamble(spec: &SubAgentSpec) -> String {
     p
 }
 
+/// Build a generic ad-hoc subagent spec for a planner-emitted task that has no
+/// pre-registered spec. Gives the subagent the full tool catalog and a tight,
+/// self-contained preamble so it can complete a single delegated objective.
+fn adhoc_spec(name: &str, task: &str) -> SubAgentSpec {
+    SubAgentSpec {
+        name: name.to_string(),
+        description: format!("ad-hoc subagent: {task}"),
+        mode: SubAgentMode::Isolated,
+        preamble: "You are a specialized subagent executing a single delegated task. You have the full tool catalog available. Do your work carefully, keep your window small, and return a concise, well-scoped final answer summarizing what you did and the result. You only get one summary back to the supervisor; nothing you create here persists unless you explicitly store it."
+            .to_string(),
+        system: String::new(),
+        tools: Vec::new(),
+        model: None,
+        max_turns: None,
+        max_tokens: None,
+    }
+}
+
 fn parse_mode(s: Option<&str>) -> Option<SubAgentMode> {
     match s.map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("isolated") => Some(SubAgentMode::Isolated),
@@ -66,10 +84,12 @@ fn tracing_or_eprint(msg: &str) {
     eprintln!("{msg}");
 }
 
-/// Run a named subagent to completion and return its summary.
+/// Run a subagent to completion and return its summary. `name` is optional:
+/// a registered subagent name uses its spec; omitted/unknown names build a
+/// generic ad-hoc subagent bounded to `task`.
 pub async fn spawn(
     state: &CalcinatorState,
-    name: &str,
+    name: Option<&str>,
     task: &str,
     mode_str: Option<&str>,
     task_vars: &[String],
@@ -87,17 +107,18 @@ pub async fn spawn(
         )));
     }
 
-    // Resolve the spec (must be registered).
-    let spec = {
-        let h = state.harness.read().unwrap();
-        h.state
-            .get_subagent(name)
-            .cloned()
-            .ok_or_else(|| {
-                ToolError::msg(format!(
-                    "no subagent named `{name}` is defined; register one with harness_define_subagent"
-                ))
-            })?
+    // Resolve the spec. A planner-emitted subagent usually has no registered
+    // spec, so an unknown/omitted name falls back to a generic ad-hoc agent
+    // (the task itself becomes the work). Registered names use their spec.
+    let spec = match name {
+        Some(n) => {
+            let h = state.harness.read().unwrap();
+            match h.state.get_subagent(n) {
+                Some(s) => s.clone(),
+                None => adhoc_spec(n, task),
+            }
+        }
+        None => adhoc_spec("<ad-hoc>", task),
     };
 
     let agent = build_subagent(state, &spec, model);

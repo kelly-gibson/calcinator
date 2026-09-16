@@ -387,6 +387,14 @@ Output only the JSON object."#
 pub async fn run_plan(state: &CalcinatorState, goal: &str) -> anyhow::Result<String> {
     let model = state.factory.resolve_model(state.config.model.as_deref());
     let preamble = assemble_plan_preamble();
+    // Activate the prompt-master principles (9-dim brief, template routing,
+    // recency gate, token audit, deliver) when the goal is a prompt-engineering
+    // request. Otherwise the planner runs as plain Phase-3 planning.
+    let preamble = if crate::prompts::is_prompt_engineering(goal) {
+        format!("{preamble}\n\n{}", crate::prompts::prompt_engineering_preamble())
+    } else {
+        preamble
+    };
     // The planner emits JSON only; the executor (not the planner) calls tools.
     let agent = crate::agent::new_agent(
         &state.factory,
@@ -398,6 +406,7 @@ pub async fn run_plan(state: &CalcinatorState, goal: &str) -> anyhow::Result<Str
     let resp = agent
         .prompt(goal)
         .max_turns(8)
+        .max_invalid_tool_call_retries(2)
         .extended_details()
         .await
         .context("planner agent failed")?;

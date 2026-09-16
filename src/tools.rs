@@ -467,14 +467,19 @@ define_tool!(
         "type": "object",
         "properties": {
             "key": {"type": "string"},
-            "value": {"type": "string"}
+            "value": {"description": "Any JSON value; strings stored as-is, objects/arrays stored as compact JSON."}
         },
         "required": ["key", "value"]
     },
     |this, _, a| {
         {
             let mut ctx = this.state.context.write().unwrap();
-            ctx.set(&a.key, a.value.clone());
+            let stored = match &a.value {
+                serde_json::Value::String(s) => s.clone(),
+                other => serde_json::to_string(other)
+                    .unwrap_or_else(|_| other.to_string()),
+            };
+            ctx.set(&a.key, stored);
         }
         this.state.save_context();
         Ok(format!("set `{}`", a.key))
@@ -482,7 +487,7 @@ define_tool!(
 #[derive(Deserialize)]
 pub struct CtxSetArgs {
     key: String,
-    value: String,
+    value: serde_json::Value,
 }
 
 define_tool!(
@@ -605,12 +610,12 @@ define_tool!(
             "model": {"type": "string", "description": "Optional model override."},
             "max_turns": {"type": "integer", "description": "Optional max subagent turns (default 20)."}
         },
-        "required": ["name", "task"]
+        "required": ["task"]
     },
     |this, _, a| {
         subagent::spawn(
             &this.state,
-            &a.name,
+            a.name.as_deref(),
             &a.task,
             a.mode.as_deref(),
             &a.task_vars,
@@ -621,7 +626,10 @@ define_tool!(
     });
 #[derive(Deserialize)]
 pub struct SpawnSubAgentArgs {
-    name: String,
+    /// Optional registered subagent spec name. If omitted or unknown, an ad-hoc
+    /// subagent is built from the bare `task` — this is how a planner-emitted
+    /// DAG can delegate work without pre-registering a spec.
+    name: Option<String>,
     task: String,
     mode: Option<String>,
     #[serde(default)]
