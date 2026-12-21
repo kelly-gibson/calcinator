@@ -2,6 +2,7 @@
 name = "calcinator"
 version = "0.1.0"
 edition = "2024"
+license-file = "LICENSE"
 publish = false
 description = "poolside-rlm: a coding and research agent harness built around the Recursive Language Model (RLM) and the Continual Harness."
 repository = "https://github.com/poolside/poolside-rlm"
